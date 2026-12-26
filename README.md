@@ -8,7 +8,7 @@ Sensitive 3D heritage scans never leave the institution's browser — all geomet
 
 - **Multi-Language UI & RTL Support:** Built-in ISO 639-1 language switcher (`EN`, `ES`, `FR`, `DE`, `IT`, `JA` 日本語, `AR` العربية with automatic `dir="rtl"` layout) via `src/i18n.js` and `compressor.setLocale('ja' | 'ar' | ...)`.
 - **Data Sovereignty & Non-Blocking Worker:** Zero server uploads; runs `@gltf-transform`, `meshoptimizer`, and `OffscreenCanvas` texture encoding in a dedicated Web Worker (`src/worker.js`) with transparent main-thread fallback.
-- **Batch Queue & `.zip` / STL / OBJ Export:** Drop multiple `.glb` scans to compress sequentially with per-file deltas, click-to-preview in 3D, one-click `.zip` export (`src/zip.js`), and binary **`.stl`** / Wavefront **`.obj`** mesh export (`src/exporters.js`).
+- **Batch Queue & `.zip` / STL / OBJ / Voxel Export:** Drop multiple `.glb` scans to compress sequentially with per-file deltas, click-to-preview in 3D, one-click `.zip` export (`src/zip.js`), binary **`.stl`** / Wavefront **`.obj`** export (`src/exporters.js`), and interactive **Voxelization** (`src/voxelizer.js`) with live 3D comparison plus **MagicaVoxel `.vox`** and face-culled **`.voxels.glb`** downloads.
 - **Modular Architecture:**
   - `src/index.js` — `GlbCompressor` orchestrator, single & batch drag-and-drop, `AbortController` + generation guards, download URL lifecycle, and `destroy()`.
   - `src/pipeline.js` — `@gltf-transform/core` + `@gltf-transform/functions` + `meshoptimizer` inspection & compression engine (Meshopt, Draco, weld, quantize, simplify, separate albedo vs. normal/PBR texture caps, target size/triangle budget auto-tuning, photogrammetry Center/Floor/Scale cleanup, and `extras` toggle).

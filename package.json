@@ -1,9 +1,27 @@
 {
   "name": "@micropasts/glb-compressor",
   "version": "0.1.0",
-  "description": "Client-side, framework-agnostic GLB upload, inspect, compress, compare, and download tool for museums, photogrammetry pipelines, and cultural heritage repositories.",
+  "description": "Client-side, framework-agnostic GLB upload, inspect, compress, compare, voxelize, and download tool for museums, photogrammetry pipelines, and cultural heritage repositories.",
   "type": "module",
+  "private": false,
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": [
+    "*.css"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MicroPasts/glb-compressor.git"
+  },
+  "homepage": "https://micropasts.github.io/glb-compressor/",
+  "bugs": {
+    "url": "https://github.com/MicroPasts/glb-compressor/issues"
+  },
   "main": "./dist/glb-compressor.umd.cjs",
   "module": "./dist/glb-compressor.es.js",
   "exports": {
@@ -13,6 +31,10 @@
     },
     "./style.css": "./dist/glb-compressor.css",
     "./pipeline": "./src/pipeline.js",
+    "./exporters": "./src/exporters.js",
+    "./voxelizer": "./src/voxelizer.js",
+    "./i18n": "./src/i18n.js",
+    "./zip": "./src/zip.js",
     "./sanitize": "./src/sanitize.js"
   },
   "files": [
@@ -27,6 +49,7 @@
     "build:lib": "vite build --config vite.config.js",
     "build:docs": "vite build --config vite.demo.config.js",
     "preview": "vite preview --config vite.demo.config.js",
+    "prepublishOnly": "npm test && npm run build:lib",
     "test": "vitest run",
     "test:watch": "vitest"
   },

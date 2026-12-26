@@ -29,6 +29,12 @@ import {
   exportGlbToStl,
 } from './exporters.js';
 import {
+  buildVoxelGlb,
+  exportVoxelsToVox,
+  voxelizeDocument,
+  voxelizeGlb,
+} from './voxelizer.js';
+import {
   escapeHtml,
   formatBytes,
   sanitizeFilename,
@@ -53,6 +59,7 @@ export {
   TRANSLATIONS,
   applyPhotogrammetryCleanup,
   buildParadataSnippet,
+  buildVoxelGlb,
   compressGlb,
   computeDeltaStats,
   computeSha256Hex,
@@ -63,6 +70,7 @@ export {
   exportDocumentToStl,
   exportGlbToObj,
   exportGlbToStl,
+  exportVoxelsToVox,
   formatBytes,
   getLocaleDir,
   getPresetOptions,
@@ -73,6 +81,8 @@ export {
   sanitizeUrl,
   t,
   toCompressedFilename,
+  voxelizeDocument,
+  voxelizeGlb,
 };
 
 const SHADING_CYCLE = ['pbr', 'clay', 'normals'];
@@ -137,6 +147,7 @@ export class GlbCompressor {
     this._sourceFilename = 'artifact.glb';
     this._lastInspectedStats = null;
     this._lastResult = null;
+    this._lastVoxelResult = null;
     this._batchItems = [];
     this._isDraggingCurtain = false;
     this._listeners = [];
@@ -191,6 +202,15 @@ export class GlbCompressor {
       progressPct: q('[data-progress-pct]'),
       progressBar: q('[data-progress-bar]'),
       batchPanel: q('[data-batch-panel]'),
+      voxelToggle: q('[data-action="toggle-voxel"]'),
+      voxelPanel: q('[data-voxel-panel]'),
+      voxelChevron: q('[data-voxel-chevron]'),
+      voxelResSelect: q('[data-voxel-res]'),
+      voxelSolidCheck: q('[data-voxel-solid]'),
+      voxelGenerateBtn: q('[data-action="generate-voxels"]'),
+      voxelStats: q('[data-voxel-stats]'),
+      downloadVoxBtn: q('[data-action="download-vox"]'),
+      downloadVoxelGlbBtn: q('[data-action="download-voxel-glb"]'),
       emptyOverlay: q('[data-empty-overlay]'),
       curtainDivider: q('[data-curtain-divider]'),
       labelLeft: q('[data-label-left]'),
@@ -292,6 +312,23 @@ export class GlbCompressor {
       this.els.advancedPanel.classList.toggle('hidden', expanded);
       this.els.advancedChevron.classList.toggle('rotate-180', !expanded);
     });
+
+    // Voxel panel collapsible toggle & actions
+    if (this.els.voxelToggle) {
+      this._on(this.els.voxelToggle, 'click', () => {
+        const expanded = this.els.voxelToggle.getAttribute('aria-expanded') === 'true';
+        this.els.voxelToggle.setAttribute('aria-expanded', String(!expanded));
+        this.els.voxelPanel.classList.toggle('hidden', expanded);
+        this.els.voxelChevron.classList.toggle('rotate-180', !expanded);
+      });
+    }
+    this._on(this.els.voxelGenerateBtn, 'click', () => {
+      const resolution = Number(this.els.voxelResSelect?.value || 32);
+      const solid = Boolean(this.els.voxelSolidCheck?.checked);
+      this.generateVoxels({ resolution, solid }).catch(() => {});
+    });
+    this._on(this.els.downloadVoxBtn, 'click', () => this.downloadVox());
+    this._on(this.els.downloadVoxelGlbBtn, 'click', () => this.downloadVoxelGlb());
 
     // Parameter controls
     for (const input of this.els.optInputs) {
@@ -659,6 +696,7 @@ export class GlbCompressor {
     }
 
     this._renderBatchUI();
+    this._renderVoxelStats();
     this.config.onLocaleChange?.(this.locale);
   }
 
@@ -748,6 +786,11 @@ export class GlbCompressor {
       this.els.compressBtn.disabled = false;
       this.els.downloadStlBtn.disabled = false;
       this.els.downloadObjBtn.disabled = false;
+      this.els.voxelGenerateBtn.disabled = false;
+      this._lastVoxelResult = null;
+      this.els.downloadVoxBtn.disabled = true;
+      this.els.downloadVoxelGlbBtn.disabled = true;
+      this._renderVoxelStats();
       this.els.metricsContainer.innerHTML = renderMetricsSection(
         inspected.stats,
         null,
@@ -917,6 +960,7 @@ export class GlbCompressor {
     this.els.downloadBtn.disabled = false;
     this.els.downloadStlBtn.disabled = false;
     this.els.downloadObjBtn.disabled = false;
+    this.els.voxelGenerateBtn.disabled = false;
     this.els.downloadLabel.textContent = t(this.locale, 'downloadNamed', {
       name: item.result.compressedFilename,
     });
@@ -1170,6 +1214,104 @@ export class GlbCompressor {
     a.remove();
   }
 
+  _renderVoxelStats() {
+    if (!this.els.voxelStats) return;
+    if (!this._lastVoxelResult) {
+      this.els.voxelStats.textContent = '';
+      this.els.voxelStats.classList.add('hidden');
+      return;
+    }
+    const { grid } = this._lastVoxelResult;
+    this.els.voxelStats.textContent = t(this.locale, 'voxelStats', {
+      count: grid.voxelCount.toLocaleString('en-US'),
+      x: grid.dimX,
+      y: grid.dimY,
+      z: grid.dimZ,
+    });
+    this.els.voxelStats.classList.remove('hidden');
+  }
+
+  /**
+   * Voxelizes the active model, previews the voxelized mesh in the right-hand
+   * comparison viewport, and enables `.vox` and `.voxels.glb` downloads.
+   *
+   * @param {{ resolution?: number, solid?: boolean }} [opts]
+   */
+  async generateVoxels(opts = {}) {
+    const bytes = this._lastResult?.outputBytes || this._sourceBytes;
+    if (this.destroyed || !bytes) return null;
+
+    this._clearError();
+    this.els.voxelGenerateBtn.disabled = true;
+
+    try {
+      const voxelResult = await voxelizeGlb(bytes, {
+        resolution: opts.resolution || Number(this.els.voxelResSelect?.value || 32),
+        solid: opts.solid !== undefined ? opts.solid : Boolean(this.els.voxelSolidCheck?.checked),
+        dracoDecoder: this.config.dracoDecoder,
+        dracoDecoderPath: this.config.dracoDecoderPath,
+      });
+      if (this.destroyed) return null;
+
+      this._lastVoxelResult = voxelResult;
+      this.els.downloadVoxBtn.disabled = false;
+      this.els.downloadVoxelGlbBtn.disabled = false;
+      this._renderVoxelStats();
+
+      // Preview the voxelized GLB live against the original scan
+      await this.viewer.loadCompressed(voxelResult.glbBytes);
+      if (!this.destroyed) {
+        this._updateViewportOverlays();
+      }
+      return voxelResult;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this._showError(message);
+      this.config.onError?.(err instanceof Error ? err : new Error(message));
+      return null;
+    } finally {
+      if (!this.destroyed) {
+        this.els.voxelGenerateBtn.disabled = !this._sourceBytes;
+      }
+    }
+  }
+
+  /**
+   * Triggers a browser download of the MagicaVoxel `.vox` file.
+   */
+  downloadVox() {
+    if (!this._lastVoxelResult?.voxBytes) return;
+    const filename = toCompressedFilename(this._sourceFilename, '.vox');
+    const blob = new Blob([this._lastVoxelResult.voxBytes], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /**
+   * Triggers a browser download of the face-culled voxel `.voxels.glb` mesh.
+   */
+  downloadVoxelGlb() {
+    if (!this._lastVoxelResult?.glbBytes) return;
+    const filename = toCompressedFilename(this._sourceFilename, '.voxels.glb');
+    const blob = new Blob([this._lastVoxelResult.glbBytes], { type: 'model/gltf-binary' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   /**
    * Returns the most recent compression result object, if any.
    */
@@ -1199,6 +1341,7 @@ export class GlbCompressor {
 
     this._sourceBytes = null;
     this._lastResult = null;
+    this._lastVoxelResult = null;
     this._batchItems = [];
     this.container.innerHTML = '';
   }

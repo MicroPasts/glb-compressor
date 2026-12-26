@@ -122,6 +122,13 @@ export const TRANSLATIONS = Object.freeze({
     colResolution: 'Resolution',
     colFormat: 'Format',
     colSizePct: 'Size (% GLB)',
+    voxelHeading: 'Voxel Generator',
+    voxelResolution: 'Grid Resolution',
+    voxelSolid: 'Fill interior (solid)',
+    voxelGenerate: 'Generate Voxels',
+    voxelDownloadVox: 'Download .vox',
+    voxelDownloadGlb: 'Voxel .glb',
+    voxelStats: '{count} voxels ({x}×{y}×{z})',
   },
 
   es: {
@@ -228,6 +235,13 @@ export const TRANSLATIONS = Object.freeze({
     colResolution: 'Resolución',
     colFormat: 'Formato',
     colSizePct: 'Tamaño (% GLB)',
+    voxelHeading: 'Generador de vóxeles',
+    voxelResolution: 'Resolución de cuadrícula',
+    voxelSolid: 'Rellenar interior (sólido)',
+    voxelGenerate: 'Generar vóxeles',
+    voxelDownloadVox: 'Descargar .vox',
+    voxelDownloadGlb: 'Vóxel .glb',
+    voxelStats: '{count} vóxeles ({x}×{y}×{z})',
   },
 
   fr: {
@@ -334,6 +348,13 @@ export const TRANSLATIONS = Object.freeze({
     colResolution: 'Résolution',
     colFormat: 'Format',
     colSizePct: 'Taille (% GLB)',
+    voxelHeading: 'Générateur de voxels',
+    voxelResolution: 'Résolution de grille',
+    voxelSolid: 'Remplir l’intérieur (solide)',
+    voxelGenerate: 'Générer les voxels',
+    voxelDownloadVox: 'Télécharger .vox',
+    voxelDownloadGlb: 'Voxel .glb',
+    voxelStats: '{count} voxels ({x}×{y}×{z})',
   },
 
   de: {
@@ -440,6 +461,13 @@ export const TRANSLATIONS = Object.freeze({
     colResolution: 'Auflösung',
     colFormat: 'Format',
     colSizePct: 'Größe (% GLB)',
+    voxelHeading: 'Voxel-Generator',
+    voxelResolution: 'Rasterauflösung',
+    voxelSolid: 'Innenraum füllen (massiv)',
+    voxelGenerate: 'Voxel erzeugen',
+    voxelDownloadVox: '.vox laden',
+    voxelDownloadGlb: 'Voxel .glb',
+    voxelStats: '{count} Voxel ({x}×{y}×{z})',
   },
 
   it: {
@@ -546,6 +574,13 @@ export const TRANSLATIONS = Object.freeze({
     colResolution: 'Risoluzione',
     colFormat: 'Formato',
     colSizePct: 'Dim. (% GLB)',
+    voxelHeading: 'Generatore di voxel',
+    voxelResolution: 'Risoluzione griglia',
+    voxelSolid: 'Riempi interno (solido)',
+    voxelGenerate: 'Genera voxel',
+    voxelDownloadVox: 'Scarica .vox',
+    voxelDownloadGlb: 'Voxel .glb',
+    voxelStats: '{count} voxel ({x}×{y}×{z})',
   },
 
   ja: {
@@ -652,6 +687,13 @@ export const TRANSLATIONS = Object.freeze({
     colResolution: '解像度',
     colFormat: '形式',
     colSizePct: '容量 (% GLB)',
+    voxelHeading: 'ボクセル生成',
+    voxelResolution: 'グリッド解像度',
+    voxelSolid: '内部を塗りつぶす（ソリッド）',
+    voxelGenerate: 'ボクセルを生成',
+    voxelDownloadVox: '.vox を保存',
+    voxelDownloadGlb: 'ボクセル .glb',
+    voxelStats: '{count} ボクセル ({x}×{y}×{z})',
   },
 
   ar: {
@@ -758,6 +800,13 @@ export const TRANSLATIONS = Object.freeze({
     colResolution: 'الدقة',
     colFormat: 'الصيغة',
     colSizePct: 'الحجم (% GLB)',
+    voxelHeading: 'مولّد الفوكسل (Voxel)',
+    voxelResolution: 'دقة الشبكة',
+    voxelSolid: 'ملء الداخل (مصمت)',
+    voxelGenerate: 'إنشاء فوكسل',
+    voxelDownloadVox: 'تنزيل .vox',
+    voxelDownloadGlb: 'فوكسل .glb',
+    voxelStats: '{count} فوكسل ({x}×{y}×{z})',
   },
 });
 
