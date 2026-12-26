@@ -1,0 +1,64 @@
+{
+  "name": "@micropasts/glb-compressor",
+  "version": "0.1.0",
+  "description": "Client-side, framework-agnostic GLB upload, inspect, compress, compare, and download tool for museums, photogrammetry pipelines, and cultural heritage repositories.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/glb-compressor.umd.cjs",
+  "module": "./dist/glb-compressor.es.js",
+  "exports": {
+    ".": {
+      "import": "./dist/glb-compressor.es.js",
+      "require": "./dist/glb-compressor.umd.cjs"
+    },
+    "./style.css": "./dist/glb-compressor.css",
+    "./pipeline": "./src/pipeline.js",
+    "./sanitize": "./src/sanitize.js"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "dev": "vite --config vite.demo.config.js",
+    "build": "npm run build:lib && npm run build:docs",
+    "build:lib": "vite build --config vite.config.js",
+    "build:docs": "vite build --config vite.demo.config.js",
+    "preview": "vite preview --config vite.demo.config.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "glb",
+    "gltf",
+    "3d",
+    "compression",
+    "draco",
+    "meshopt",
+    "photogrammetry",
+    "cultural-heritage",
+    "museums",
+    "iiif",
+    "threejs",
+    "gltf-transform"
+  ],
+  "dependencies": {
+    "@gltf-transform/core": "^4.1.0",
+    "@gltf-transform/extensions": "^4.1.0",
+    "@gltf-transform/functions": "^4.1.0",
+    "meshoptimizer": "^0.22.0",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.0",
+    "tailwindcss": "^4.0.0",
+    "vite": "^6.0.0",
+    "vitest": "^3.0.0"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true,
+    "fsevents@2.3.3": true
+  }
+}

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GLB Heritage Compressor — Client-Side 3D Compression &amp; Inspection</title>
+  </head>
+  <body class="min-h-screen bg-slate-100 text-slate-900 antialiased">
+    <div class="max-w-7xl mx-auto px-4 py-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 class="text-lg font-bold tracking-tight text-slate-900">
+            @micropasts/glb-compressor
+          </h1>
+          <p class="text-xs text-slate-600">
+            Framework-agnostic, client-side GLB upload, inspect, compress, compare, and download tool for museums &amp; photogrammetry repositories.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            id="load-sample-btn"
+            type="button"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white transition-colors cursor-pointer shadow-xs"
+          >
+            Load Sample Heritage Amphora (.glb)
+          </button>
+          <a
+            href="https://github.com/MicroPasts/glb-compressor"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+          >
+            MIT · Source
+          </a>
+        </div>
+      </div>
+
+      <div id="compressor-app"></div>
+    </div>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
