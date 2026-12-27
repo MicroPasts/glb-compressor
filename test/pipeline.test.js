@@ -263,6 +263,22 @@ describe('pipeline inspection, compression, deltas & cancellation', () => {
     expect(result.afterStats.hasDraco).toBe(false);
   });
 
+  it('compresses with web-fast Draco preset using draco3dgltf encoder without hanging', async () => {
+    const draco3d = await import('draco3dgltf');
+    const encoderModule = await draco3d.default.createEncoderModule();
+    const glb = await createTestGlb({ grid: 16, includeExtras: true });
+
+    const result = await compressGlb(
+      glb,
+      { preset: 'web-fast' },
+      { dracoEncoder: encoderModule }
+    );
+
+    expect(result.afterStats.hasDraco).toBe(true);
+    expect(result.afterStats.byteSize).toBeLessThan(result.beforeStats.byteSize);
+    expect(result.afterStats.hasExtras).toBe(false);
+  });
+
   it('auto-tunes simplification and compression when targetMaxTriangles / targetMaxBytes are set', async () => {
     const glb = await createTestGlb({ grid: 24, includeExtras: false });
     const result = await compressGlb(glb, {
