@@ -327,6 +327,73 @@ function checkAbort(signal) {
 const dracoModuleCache = new Map();
 
 /**
+ * Instantiates an Emscripten Draco factory (either Promise-returning or legacy
+ * `onModuleLoaded`/self-thenable) without triggering an infinite Promise microtask
+ * loop when `Module.then` resolves to `Module` itself.
+ *
+ * @param {Function} factory
+ * @param {string} normalizedBase
+ * @returns {Promise<any>}
+ */
+function instantiateDracoFactory(factory, normalizedBase, wasmBinary) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('Timed out initializing Draco WASM module.'));
+      }
+    }, 15000);
+
+    const finish = (mod) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (mod && typeof mod === 'object' && 'then' in mod) {
+        try {
+          delete mod.then;
+        } catch {
+          // ignore if non-configurable
+        }
+      }
+      resolve(mod);
+    };
+
+    try {
+      const moduleOpts = {
+        locateFile: (file) => `${normalizedBase}${file}`,
+        onModuleLoaded: (mod) => finish(mod),
+      };
+      if (wasmBinary) {
+        moduleOpts.wasmBinary = wasmBinary;
+      }
+      const result = factory(moduleOpts);
+
+      if (result && typeof result.then === 'function') {
+        result.then(
+          (mod) => finish(mod || result),
+          (err) => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              reject(err);
+            }
+          }
+        );
+      } else if (result) {
+        finish(result);
+      }
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    }
+  });
+}
+
+/**
  * Dynamically loads a browser Draco decoder or encoder JS/WASM bundle from a configured path.
  * Works in both main-thread DOM and module Web Worker environments.
  *
@@ -349,13 +416,23 @@ async function loadDracoModuleFromPath(basePath, kind) {
 
   const factoryName = kind === 'decoder' ? 'DracoDecoderModule' : 'DracoEncoderModule';
   const scriptFile = kind === 'decoder' ? 'draco_decoder.js' : 'draco_encoder.js';
+  const wasmFile = kind === 'decoder' ? 'draco_decoder.wasm' : 'draco_encoder.wasm';
   const scriptUrl = `${normalizedBase}${scriptFile}`;
+  const wasmUrl = `${normalizedBase}${wasmFile}`;
 
   const promise = (async () => {
+    let wasmBinary = null;
+    try {
+      const wasmRes = await fetch(wasmUrl);
+      if (wasmRes.ok) {
+        wasmBinary = new Uint8Array(await wasmRes.arrayBuffer());
+      }
+    } catch {
+      // Optional: pure-JS Draco builds do not need a separate .wasm file
+    }
+
     if (typeof globalThis[factoryName] === 'function') {
-      return globalThis[factoryName]({
-        locateFile: (file) => `${normalizedBase}${file}`,
-      });
+      return instantiateDracoFactory(globalThis[factoryName], normalizedBase, wasmBinary);
     }
 
     if (typeof document !== 'undefined') {
@@ -386,9 +463,7 @@ async function loadDracoModuleFromPath(basePath, kind) {
       throw new Error(`Loaded ${scriptUrl} but ${factoryName} was not defined.`);
     }
 
-    return globalThis[factoryName]({
-      locateFile: (file) => `${normalizedBase}${file}`,
-    });
+    return instantiateDracoFactory(globalThis[factoryName], normalizedBase, wasmBinary);
   })().catch(() => {
     dracoModuleCache.delete(cacheKey);
     return null;
@@ -424,11 +499,14 @@ export async function createConfiguredIO(config = {}) {
   }
 
   if (config.dracoEncoder) {
-    dependencies['draco3d.encoder'] = await config.dracoEncoder;
-    hasDracoEncoder = true;
+    const enc = await config.dracoEncoder;
+    if (enc && typeof enc.ExpertEncoder === 'function') {
+      dependencies['draco3d.encoder'] = enc;
+      hasDracoEncoder = true;
+    }
   } else if (config.needDracoEncoder && config.dracoEncoderPath) {
     const mod = await loadDracoModuleFromPath(config.dracoEncoderPath, 'encoder');
-    if (mod) {
+    if (mod && typeof mod.ExpertEncoder === 'function') {
       dependencies['draco3d.encoder'] = mod;
       hasDracoEncoder = true;
     }
