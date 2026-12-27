@@ -1,6 +1,6 @@
 {
   "name": "@micropasts/glb-compressor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Client-side, framework-agnostic GLB upload, inspect, compress, compare, voxelize, and download tool for museums, photogrammetry pipelines, and cultural heritage repositories.",
   "type": "module",
   "private": false,
