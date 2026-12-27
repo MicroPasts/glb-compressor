@@ -244,6 +244,25 @@ describe('pipeline inspection, compression, deltas & cancellation', () => {
     expect(bounds.min[1]).toBeCloseTo(0, 4);
   });
 
+  it('emits universally compatible core glTF 2.0 (zero required extensions) for balanced preset', async () => {
+    const glb = await createTestGlb({ grid: 10, includeExtras: true });
+    const result = await compressGlb(glb, { preset: 'balanced' });
+
+    const dv = new DataView(
+      result.outputBytes.buffer,
+      result.outputBytes.byteOffset,
+      result.outputBytes.byteLength
+    );
+    const jsonLen = dv.getUint32(12, true);
+    const json = JSON.parse(
+      new TextDecoder('utf-8').decode(result.outputBytes.subarray(20, 20 + jsonLen))
+    );
+
+    expect(json.extensionsRequired || []).toEqual([]);
+    expect(result.afterStats.hasMeshopt).toBe(false);
+    expect(result.afterStats.hasDraco).toBe(false);
+  });
+
   it('auto-tunes simplification and compression when targetMaxTriangles / targetMaxBytes are set', async () => {
     const glb = await createTestGlb({ grid: 24, includeExtras: false });
     const result = await compressGlb(glb, {

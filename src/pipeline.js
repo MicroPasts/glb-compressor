@@ -10,6 +10,7 @@
 import { WebIO, getBounds } from '@gltf-transform/core';
 import {
   ALL_EXTENSIONS,
+  EXTTextureWebP,
   KHRTextureBasisu,
 } from '@gltf-transform/extensions';
 import {
@@ -41,13 +42,13 @@ export const COMPRESSION_PRESETS = Object.freeze({
   archival: Object.freeze({
     preset: 'archival',
     label: 'Archival',
-    description: 'Lossless geometry cleanup, Meshopt encoding, high-res textures, and full paradata.',
-    geometryCodec: 'meshopt',
+    description: 'Universal glTF 2.0 (zero required extensions), lossless geometry cleanup, high-res textures, and full paradata.',
+    geometryCodec: 'none',
     dracoQuantizePosition: 14,
     dracoQuantizeNormal: 10,
     dracoQuantizeTexcoord: 12,
     weld: true,
-    quantize: true,
+    quantize: false,
     simplifyRatio: 1,
     simplifyError: 0.0005,
     textureMaxSize: 4096,
@@ -63,19 +64,19 @@ export const COMPRESSION_PRESETS = Object.freeze({
   }),
   balanced: Object.freeze({
     preset: 'balanced',
-    label: 'Balanced (Museum Web)',
-    description: 'Meshopt geometry + 2K WebP textures while preserving paradata and surface detail.',
-    geometryCodec: 'meshopt',
+    label: 'Balanced (Universal)',
+    description: 'Universal glTF 2.0 compatible with all viewers (Quick Look, Windows 3D, Blender, Web) + 2K JPEG textures.',
+    geometryCodec: 'none',
     dracoQuantizePosition: 14,
     dracoQuantizeNormal: 10,
     dracoQuantizeTexcoord: 12,
     weld: true,
-    quantize: true,
+    quantize: false,
     simplifyRatio: 1,
     simplifyError: 0.001,
     textureMaxSize: 2048,
     normalTextureMaxSize: 0,
-    textureFormat: 'webp',
+    textureFormat: 'jpeg',
     textureQuality: 0.85,
     preserveExtras: true,
     centerToOrigin: false,
@@ -87,7 +88,7 @@ export const COMPRESSION_PRESETS = Object.freeze({
   'web-fast': Object.freeze({
     preset: 'web-fast',
     label: 'Web Fast',
-    description: 'Aggressive Draco/Meshopt compression, 75% mesh simplification, and 1K WebP textures.',
+    description: 'Smallest web size: Draco compression, 75% mesh simplification, and 1K WebP textures (EXT_texture_webp).',
     geometryCodec: 'draco',
     dracoQuantizePosition: 12,
     dracoQuantizeNormal: 8,
@@ -868,7 +869,8 @@ async function processTexturesInBrowser(document, options, ctx) {
       if (requestedFormat === 'webp') {
         targetMime = 'image/webp';
       } else if (requestedFormat === 'jpeg') {
-        targetMime = alphaTextures.has(tex) ? 'image/webp' : 'image/jpeg';
+        // Keep PNG for transparent materials so output stays 100% core glTF 2.0
+        targetMime = alphaTextures.has(tex) ? 'image/png' : 'image/jpeg';
       } else if (requestedFormat === 'png') {
         targetMime = 'image/png';
       }
@@ -1054,6 +1056,21 @@ async function runSinglePass(bytes, format, io, hasDracoEncoder, options, runtim
   });
   checkAbort(runtime.signal);
 
+  // Ensure EXT_texture_webp is registered if any WebP textures exist, or removed if none remain
+  const hasWebpTexture = document
+    .getRoot()
+    .listTextures()
+    .some((tex) => tex.getMimeType() === 'image/webp');
+  if (hasWebpTexture) {
+    document.createExtension(EXTTextureWebP).setRequired(true);
+  } else {
+    for (const ext of document.getRoot().listExtensionsUsed()) {
+      if (ext.extensionName === 'EXT_texture_webp') {
+        ext.dispose();
+      }
+    }
+  }
+
   // Stage 6: Metadata / extras
   if (!options.preserveExtras) {
     stripDocumentExtras(document);
@@ -1178,7 +1195,7 @@ export async function compressGlb(input, rawOptions = {}, runtime = {}) {
     // Step down texture size, texture quality, and simplify ratio progressively
     const currentCap = passOptions.textureMaxSize || 4096;
     const nextCap = SIZE_STEPS.find((s) => s < currentCap) || 512;
-    const nextFormat = passOptions.textureFormat === 'keep' ? 'webp' : passOptions.textureFormat;
+    const nextFormat = passOptions.textureFormat === 'keep' ? 'jpeg' : passOptions.textureFormat;
     const nextQuality = Math.max(0.55, Number((passOptions.textureQuality - 0.1).toFixed(2)));
     const nextSimplify = Math.max(0.15, Number((result.effectiveSimplify * 0.7).toFixed(2)));
 
@@ -1192,7 +1209,6 @@ export async function compressGlb(input, rawOptions = {}, runtime = {}) {
       textureQuality: nextQuality,
       simplifyRatio: nextSimplify,
       simplifyError: Math.min(0.02, passOptions.simplifyError * 2),
-      geometryCodec: passOptions.geometryCodec === 'none' ? 'meshopt' : passOptions.geometryCodec,
     };
 
     report(

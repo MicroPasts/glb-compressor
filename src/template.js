@@ -175,9 +175,9 @@ export function renderShell(opts = {}) {
               <div class="space-y-1">
                 <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300" data-i18n="geometryCodec">${tr('geometryCodec')}</label>
                 <select data-opt="geometryCodec" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs">
-                  <option value="meshopt" selected data-i18n="codecMeshopt">${tr('codecMeshopt')}</option>
+                  <option value="none" selected data-i18n="codecNone">${tr('codecNone')}</option>
                   <option value="draco" data-i18n="codecDraco">${tr('codecDraco')}</option>
-                  <option value="none" data-i18n="codecNone">${tr('codecNone')}</option>
+                  <option value="meshopt" data-i18n="codecMeshopt">${tr('codecMeshopt')}</option>
                 </select>
               </div>
 
@@ -204,7 +204,7 @@ export function renderShell(opts = {}) {
                   <span class="text-[11px] text-slate-700 dark:text-slate-200" data-i18n="weldVertices">${tr('weldVertices')}</span>
                 </label>
                 <label class="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" data-opt="quantize" checked class="rounded border-slate-300 dark:border-slate-600" />
+                  <input type="checkbox" data-opt="quantize" class="rounded border-slate-300 dark:border-slate-600" />
                   <span class="text-[11px] text-slate-700 dark:text-slate-200" data-i18n="quantize">${tr('quantize')}</span>
                 </label>
               </div>
@@ -245,8 +245,8 @@ export function renderShell(opts = {}) {
                 <div class="space-y-1">
                   <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300" data-i18n="textureFormat">${tr('textureFormat')}</label>
                   <select data-opt="textureFormat" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-xs">
-                    <option value="webp" selected>WebP</option>
-                    <option value="jpeg">JPEG</option>
+                    <option value="jpeg" selected>JPEG</option>
+                    <option value="webp">WebP</option>
                     <option value="png">PNG</option>
                     <option value="keep" data-i18n="keepOriginal">${tr('keepOriginal')}</option>
                     <option value="ktx2">KTX2 / BasisU</option>
