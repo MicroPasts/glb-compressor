@@ -3,11 +3,11 @@ import tailwindcss from '@tailwindcss/vite';
 import { resolve } from 'node:path';
 
 export default defineConfig({
-  root: resolve(__dirname, 'demo'),
+  root: resolve(import.meta.dirname, 'demo'),
   base: './',
   plugins: [tailwindcss()],
   build: {
-    outDir: resolve(__dirname, 'docs'),
+    outDir: resolve(import.meta.dirname, 'docs'),
     emptyOutDir: true,
     sourcemap: false,
   },
