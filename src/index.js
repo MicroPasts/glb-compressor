@@ -89,7 +89,7 @@ export {
   voxelizeGlb,
 };
 
-const SHADING_CYCLE = ['pbr', 'clay', 'normals'];
+const SHADING_CYCLE = ['pbr', 'clay', 'normals', 'vertices'];
 
 export class GlbCompressor {
   /**
@@ -529,8 +529,8 @@ export class GlbCompressor {
   }
 
   /**
-   * Switches surface shading mode (`'pbr'` | `'clay'` | `'normals'`).
-   * @param {'pbr' | 'clay' | 'normals'} mode
+   * Switches surface shading mode (`'pbr'` | `'clay'` | `'normals'` | `'vertices'`).
+   * @param {'pbr' | 'clay' | 'normals' | 'vertices'} mode
    */
   setShadingMode(mode) {
     this.viewer.setShadingMode(mode);

@@ -343,15 +343,63 @@ function checkAbort(signal) {
 const dracoModuleCache = new Map();
 
 /**
+ * Resolves Vite-bundled lazy Draco JS/WASM URLs relative to this module so
+ * Draco encoding/decoding works out of the box even without a custom
+ * `dracoEncoderPath` / `dracoDecoderPath`. Returns `null` in UMD/non-ESM builds
+ * where `import.meta.url` is unavailable.
+ *
+ * @param {'decoder' | 'encoder'} kind
+ * @returns {{ scriptUrl: string, wasmUrl: string } | null}
+ */
+function getBundledDracoUrls(kind) {
+  try {
+    if (!import.meta?.url) return null;
+    if (kind === 'encoder') {
+      return {
+        scriptUrl: new URL('./draco/draco_encoder.js', import.meta.url).href,
+        wasmUrl: new URL('./draco/draco_encoder.wasm', import.meta.url).href,
+      };
+    }
+    return {
+      scriptUrl: new URL('./draco/draco_decoder.js', import.meta.url).href,
+      wasmUrl: new URL('./draco/draco_decoder.wasm', import.meta.url).href,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks whether a byte buffer starts with the 4-byte WebAssembly binary magic (`\0asm`).
+ * Guards against dev servers / SPA hosts that return an HTML 404 page with HTTP 200.
+ * @param {Uint8Array} bytes
+ */
+function isValidWasmBinary(bytes) {
+  return (
+    bytes instanceof Uint8Array &&
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x61 &&
+    bytes[2] === 0x73 &&
+    bytes[3] === 0x6d
+  );
+}
+
+/**
  * Instantiates an Emscripten Draco factory (either Promise-returning or legacy
  * `onModuleLoaded`/self-thenable) without triggering an infinite Promise microtask
  * loop when `Module.then` resolves to `Module` itself.
  *
  * @param {Function} factory
- * @param {string} normalizedBase
+ * @param {string} locateBase
+ * @param {Uint8Array | null} wasmBinary
+ * @param {string | null} wasmUrl
+ * @param {'decoder' | 'encoder'} kind
  * @returns {Promise<any>}
  */
-function instantiateDracoFactory(factory, normalizedBase, wasmBinary) {
+function instantiateDracoFactory(factory, locateBase, wasmBinary, wasmUrl, kind) {
+  const requiredExport = kind === 'encoder' ? 'ExpertEncoder' : 'Decoder';
+
   return new Promise((resolve, reject) => {
     let settled = false;
     const timer = setTimeout(() => {
@@ -377,7 +425,8 @@ function instantiateDracoFactory(factory, normalizedBase, wasmBinary) {
 
     try {
       const moduleOpts = {
-        locateFile: (file) => `${normalizedBase}${file}`,
+        locateFile: (file) =>
+          file.endsWith('.wasm') && wasmUrl ? wasmUrl : `${locateBase}${file}`,
         onModuleLoaded: (mod) => finish(mod),
       };
       if (wasmBinary) {
@@ -396,7 +445,9 @@ function instantiateDracoFactory(factory, normalizedBase, wasmBinary) {
             }
           }
         );
-      } else if (result) {
+      } else if (result && typeof result[requiredExport] === 'function') {
+        // Only settle synchronously if the Emscripten exports are already bound;
+        // otherwise wait for `onModuleLoaded` after async WASM instantiation.
         finish(result);
       }
     } catch (err) {
@@ -410,83 +461,218 @@ function instantiateDracoFactory(factory, normalizedBase, wasmBinary) {
 }
 
 /**
- * Dynamically loads a browser Draco decoder or encoder JS/WASM bundle from a configured path.
+ * Evaluates a fetched Draco UMD/global script inside a module Web Worker without
+ * requiring `'unsafe-eval'` CSP when `blob:` dynamic `import()` is allowed,
+ * falling back to `new Function` otherwise.
+ *
+ * @param {string} code
+ * @param {string} factoryName
+ * @returns {Promise<Function | null>}
+ */
+async function evaluateDracoScriptInWorker(code, factoryName) {
+  if (typeof Blob !== 'undefined' && typeof URL?.createObjectURL === 'function') {
+    const esmSource = `${code}\nexport default (typeof ${factoryName} === 'function' ? ${factoryName} : globalThis.${factoryName});`;
+    const blobUrl = URL.createObjectURL(new Blob([esmSource], { type: 'text/javascript' }));
+    try {
+      const ns = await import(/* @vite-ignore */ blobUrl);
+      if (typeof ns?.default === 'function') {
+        return ns.default;
+      }
+    } catch {
+      // Fall through to Function evaluator if blob: dynamic import is disallowed
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
+  }
+
+  const runner = new Function(
+    'self',
+    `${code}; return typeof ${factoryName} === 'function' ? ${factoryName} : self.${factoryName};`
+  );
+  const factory = runner(globalThis);
+  return typeof factory === 'function' ? factory : null;
+}
+
+/**
+ * Decodes a Vite-inlined `data:...;base64,...` URL into raw bytes without
+ * depending on `fetch('data:...')` or CSP `connect-src`.
+ * @param {string} dataUrl
+ * @returns {Uint8Array | null}
+ */
+function decodeBase64DataUrl(dataUrl) {
+  const marker = ';base64,';
+  const idx = dataUrl.indexOf(marker);
+  if (idx === -1 || typeof atob !== 'function') return null;
+  const bin = atob(dataUrl.slice(idx + marker.length));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+/**
+ * Loads a Draco decoder or encoder from explicit script + WASM URLs.
  * Works in both main-thread DOM and module Web Worker environments.
  *
- * @param {string} basePath
- * @param {'decoder' | 'encoder'} kind
- * @returns {Promise<unknown | null>}
+ * @param {{ scriptUrl: string, wasmUrl: string, locateBase?: string, kind: 'decoder' | 'encoder', trustedBundled?: boolean }} params
+ * @returns {Promise<{ module: unknown | null, error: string | null }>}
  */
-async function loadDracoModuleFromPath(basePath, kind) {
-  if (!basePath || typeof globalThis.fetch !== 'function') {
-    return null;
+async function loadDracoModuleFromUrls({
+  scriptUrl,
+  wasmUrl,
+  locateBase,
+  kind,
+  trustedBundled = false,
+}) {
+  if (!scriptUrl) {
+    return { module: null, error: 'Missing Draco script URL.' };
   }
-  const safeBase = sanitizeUrl(basePath, { allowBlob: false, allowRelative: true });
-  if (!safeBase) return null;
 
-  const normalizedBase = safeBase.endsWith('/') ? safeBase : `${safeBase}/`;
-  const cacheKey = `${kind}:${normalizedBase}`;
+  const isTrustedScriptData = trustedBundled && scriptUrl.startsWith('data:');
+  const isTrustedWasmData = trustedBundled && Boolean(wasmUrl && wasmUrl.startsWith('data:'));
+
+  if (!isTrustedScriptData && typeof globalThis.fetch !== 'function') {
+    return { module: null, error: 'Fetch API unavailable.' };
+  }
+
+  const safeScript = isTrustedScriptData
+    ? scriptUrl
+    : sanitizeUrl(scriptUrl, { allowBlob: false, allowRelative: true });
+  const safeWasm = isTrustedWasmData
+    ? wasmUrl
+    : wasmUrl
+      ? sanitizeUrl(wasmUrl, { allowBlob: false, allowRelative: true })
+      : null;
+  if (!safeScript) {
+    return { module: null, error: `Blocked or unsupported Draco script URL "${scriptUrl}".` };
+  }
+
+  const resolvedBase =
+    locateBase ||
+    (isTrustedScriptData ? '' : safeScript.slice(0, safeScript.lastIndexOf('/') + 1));
+  const cacheKey = `${kind}:${isTrustedScriptData ? 'bundled-data' : safeScript}:${isTrustedWasmData ? 'bundled-wasm' : safeWasm || ''}`;
   if (dracoModuleCache.has(cacheKey)) {
     return dracoModuleCache.get(cacheKey);
   }
 
   const factoryName = kind === 'decoder' ? 'DracoDecoderModule' : 'DracoEncoderModule';
-  const scriptFile = kind === 'decoder' ? 'draco_decoder.js' : 'draco_encoder.js';
-  const wasmFile = kind === 'decoder' ? 'draco_decoder.wasm' : 'draco_encoder.wasm';
-  const scriptUrl = `${normalizedBase}${scriptFile}`;
-  const wasmUrl = `${normalizedBase}${wasmFile}`;
 
   const promise = (async () => {
     let wasmBinary = null;
-    try {
-      const wasmRes = await fetch(wasmUrl);
-      if (wasmRes.ok) {
-        wasmBinary = new Uint8Array(await wasmRes.arrayBuffer());
+    if (safeWasm) {
+      try {
+        if (isTrustedWasmData) {
+          const rawBytes = decodeBase64DataUrl(safeWasm);
+          if (rawBytes && isValidWasmBinary(rawBytes)) {
+            wasmBinary = rawBytes;
+          }
+        } else {
+          const wasmRes = await fetch(safeWasm);
+          if (wasmRes.ok) {
+            const rawBytes = new Uint8Array(await wasmRes.arrayBuffer());
+            if (isValidWasmBinary(rawBytes)) {
+              wasmBinary = rawBytes;
+            }
+          }
+        }
+      } catch {
+        // Optional: pure-JS Draco builds do not need a separate .wasm file
       }
-    } catch {
-      // Optional: pure-JS Draco builds do not need a separate .wasm file
     }
 
     if (typeof globalThis[factoryName] === 'function') {
-      return instantiateDracoFactory(globalThis[factoryName], normalizedBase, wasmBinary);
+      const mod = await instantiateDracoFactory(
+        globalThis[factoryName],
+        resolvedBase,
+        wasmBinary,
+        isTrustedWasmData ? null : safeWasm,
+        kind
+      );
+      return { module: mod, error: null };
     }
 
-    if (typeof document !== 'undefined') {
+    if (isTrustedScriptData) {
+      const rawBytes = decodeBase64DataUrl(safeScript);
+      if (!rawBytes) {
+        throw new Error('Failed to decode bundled Draco script data URL.');
+      }
+      const code = new TextDecoder('utf-8').decode(rawBytes);
+      const factory = await evaluateDracoScriptInWorker(code, factoryName);
+      if (typeof factory === 'function') {
+        globalThis[factoryName] = factory;
+      }
+    } else if (typeof document !== 'undefined') {
       await new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = scriptUrl;
+        script.src = safeScript;
         script.async = true;
         script.onload = () => resolve();
-        script.onerror = () => reject(new Error(`Failed to load ${scriptUrl}`));
+        script.onerror = () => reject(new Error(`Failed to load ${safeScript}`));
         document.head.appendChild(script);
       });
     } else {
-      // Web Worker (ESM) fallback: fetch script text and bind factory onto globalThis
-      const res = await fetch(scriptUrl);
-      if (!res.ok) throw new Error(`HTTP ${res.status} loading ${scriptUrl}`);
+      const res = await fetch(safeScript);
+      if (!res.ok) throw new Error(`HTTP ${res.status} loading ${safeScript}`);
+      const contentType = res.headers?.get?.('content-type') || '';
       const code = await res.text();
-      const runner = new Function(
-        'self',
-        `${code}; return typeof ${factoryName} === 'function' ? ${factoryName} : self.${factoryName};`
-      );
-      const factory = runner(globalThis);
+      if (contentType.includes('text/html') || /^\s*</.test(code)) {
+        throw new Error(`Received HTML instead of JavaScript from ${safeScript}`);
+      }
+      const factory = await evaluateDracoScriptInWorker(code, factoryName);
       if (typeof factory === 'function') {
         globalThis[factoryName] = factory;
       }
     }
 
     if (typeof globalThis[factoryName] !== 'function') {
-      throw new Error(`Loaded ${scriptUrl} but ${factoryName} was not defined.`);
+      throw new Error(`Loaded ${isTrustedScriptData ? 'bundled Draco script' : safeScript} but ${factoryName} was not defined.`);
     }
 
-    return instantiateDracoFactory(globalThis[factoryName], normalizedBase, wasmBinary);
-  })().catch(() => {
+    const mod = await instantiateDracoFactory(
+      globalThis[factoryName],
+      resolvedBase,
+      wasmBinary,
+      isTrustedWasmData ? null : safeWasm,
+      kind
+    );
+    return { module: mod, error: null };
+  })().catch((err) => {
     dracoModuleCache.delete(cacheKey);
-    return null;
+    return {
+      module: null,
+      error: err instanceof Error ? err.message : String(err),
+    };
   });
 
   dracoModuleCache.set(cacheKey, promise);
   return promise;
+}
+
+/**
+ * Dynamically loads a browser Draco decoder or encoder JS/WASM bundle from a configured base directory.
+ *
+ * @param {string} basePath
+ * @param {'decoder' | 'encoder'} kind
+ * @returns {Promise<{ module: unknown | null, error: string | null }>}
+ */
+async function loadDracoModuleFromPath(basePath, kind) {
+  if (!basePath) {
+    return { module: null, error: null };
+  }
+  const safeBase = sanitizeUrl(basePath, { allowBlob: false, allowRelative: true });
+  if (!safeBase) {
+    return { module: null, error: `Unsupported URL "${basePath}".` };
+  }
+  const normalizedBase = safeBase.endsWith('/') ? safeBase : `${safeBase}/`;
+  const scriptFile = kind === 'decoder' ? 'draco_decoder.js' : 'draco_encoder.js';
+  const wasmFile = kind === 'decoder' ? 'draco_decoder.wasm' : 'draco_encoder.wasm';
+  return loadDracoModuleFromUrls({
+    scriptUrl: `${normalizedBase}${scriptFile}`,
+    wasmUrl: `${normalizedBase}${wasmFile}`,
+    locateBase: normalizedBase,
+    kind,
+  });
 }
 
 /**
@@ -502,14 +688,30 @@ export async function createConfiguredIO(config = {}) {
 
   let hasDracoDecoder = false;
   let hasDracoEncoder = false;
+  let dracoEncoderError = null;
 
   if (config.dracoDecoder) {
     dependencies['draco3d.decoder'] = await config.dracoDecoder;
     hasDracoDecoder = true;
-  } else if (config.needDracoDecoder && config.dracoDecoderPath) {
-    const mod = await loadDracoModuleFromPath(config.dracoDecoderPath, 'decoder');
-    if (mod) {
-      dependencies['draco3d.decoder'] = mod;
+  } else if (config.needDracoDecoder) {
+    let loaded = null;
+    if (config.dracoDecoderPath) {
+      const res = await loadDracoModuleFromPath(config.dracoDecoderPath, 'decoder');
+      if (res.module) loaded = res.module;
+    }
+    if (!loaded) {
+      const bundled = getBundledDracoUrls('decoder');
+      if (bundled) {
+        const res = await loadDracoModuleFromUrls({
+          ...bundled,
+          kind: 'decoder',
+          trustedBundled: true,
+        });
+        if (res.module) loaded = res.module;
+      }
+    }
+    if (loaded) {
+      dependencies['draco3d.decoder'] = loaded;
       hasDracoDecoder = true;
     }
   }
@@ -520,17 +722,41 @@ export async function createConfiguredIO(config = {}) {
       dependencies['draco3d.encoder'] = enc;
       hasDracoEncoder = true;
     }
-  } else if (config.needDracoEncoder && config.dracoEncoderPath) {
-    const mod = await loadDracoModuleFromPath(config.dracoEncoderPath, 'encoder');
-    if (mod && typeof mod.ExpertEncoder === 'function') {
-      dependencies['draco3d.encoder'] = mod;
+  } else if (config.needDracoEncoder) {
+    let loaded = null;
+    if (config.dracoEncoderPath) {
+      const res = await loadDracoModuleFromPath(config.dracoEncoderPath, 'encoder');
+      if (res.module && typeof res.module.ExpertEncoder === 'function') {
+        loaded = res.module;
+      } else if (res.error) {
+        dracoEncoderError = res.error;
+      }
+    }
+    if (!loaded) {
+      const bundled = getBundledDracoUrls('encoder');
+      if (bundled) {
+        const res = await loadDracoModuleFromUrls({
+          ...bundled,
+          kind: 'encoder',
+          trustedBundled: true,
+        });
+        if (res.module && typeof res.module.ExpertEncoder === 'function') {
+          loaded = res.module;
+          dracoEncoderError = null;
+        } else if (!dracoEncoderError && res.error) {
+          dracoEncoderError = res.error;
+        }
+      }
+    }
+    if (loaded) {
+      dependencies['draco3d.encoder'] = loaded;
       hasDracoEncoder = true;
     }
   }
 
   const io = new WebIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(dependencies);
 
-  return { io, hasDracoDecoder, hasDracoEncoder };
+  return { io, hasDracoDecoder, hasDracoEncoder, dracoEncoderError };
 }
 
 /**
@@ -1351,7 +1577,17 @@ export async function inspectGlb(input, config = {}) {
 /**
  * Runs a single compression pass on a freshly parsed Document.
  */
-async function runSinglePass(bytes, format, io, hasDracoEncoder, options, runtime, report, warnings) {
+async function runSinglePass(
+  bytes,
+  format,
+  io,
+  hasDracoEncoder,
+  dracoEncoderError,
+  options,
+  runtime,
+  report,
+  warnings
+) {
   let document;
   try {
     if (format === 'glb') {
@@ -1482,7 +1718,9 @@ async function runSinglePass(bytes, format, io, hasDracoEncoder, options, runtim
   if (effectiveCodec === 'draco' && !hasDracoEncoder) {
     if (!warnings.some((w) => w.includes('Draco encoder'))) {
       warnings.push(
-        'Draco encoder WASM not configured at `dracoEncoderPath`; fell back to Meshopt compression.'
+        dracoEncoderError
+          ? `Draco encoder WASM failed to load (${dracoEncoderError}); fell back to Meshopt compression.`
+          : 'Draco encoder WASM not configured at `dracoEncoderPath`; fell back to Meshopt compression.'
       );
     }
     effectiveCodec = 'meshopt';
@@ -1550,7 +1788,7 @@ export async function compressGlb(input, rawOptions = {}, runtime = {}) {
   const needDracoEncoder = baseOptions.geometryCodec === 'draco';
 
   report('decode', 15, 'Initializing decoders & parsing scene...');
-  const { io, hasDracoDecoder, hasDracoEncoder } = await createConfiguredIO({
+  const { io, hasDracoDecoder, hasDracoEncoder, dracoEncoderError } = await createConfiguredIO({
     dracoDecoder: runtime.dracoDecoder,
     dracoEncoder: runtime.dracoEncoder,
     dracoDecoderPath: runtime.dracoDecoderPath,
@@ -1575,6 +1813,7 @@ export async function compressGlb(input, rawOptions = {}, runtime = {}) {
     format,
     io,
     hasDracoEncoder,
+    dracoEncoderError,
     passOptions,
     runtime,
     report,
@@ -1623,6 +1862,7 @@ export async function compressGlb(input, rawOptions = {}, runtime = {}) {
       format,
       io,
       hasDracoEncoder,
+      dracoEncoderError,
       passOptions,
       runtime,
       report,

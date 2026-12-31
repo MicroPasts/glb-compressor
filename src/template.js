@@ -422,6 +422,7 @@ export function renderShell(opts = {}) {
               <button type="button" data-shading-mode="pbr" data-i18n="shadingShaded" aria-pressed="true" class="px-2 py-1 rounded-md font-medium cursor-pointer aria-[pressed=true]:bg-slate-900 aria-[pressed=true]:text-white dark:aria-[pressed=true]:bg-slate-100 dark:aria-[pressed=true]:text-slate-900">${tr('shadingShaded')}</button>
               <button type="button" data-shading-mode="clay" data-i18n="shadingClay" aria-pressed="false" class="px-2 py-1 rounded-md font-medium cursor-pointer aria-[pressed=true]:bg-slate-900 aria-[pressed=true]:text-white dark:aria-[pressed=true]:bg-slate-100 dark:aria-[pressed=true]:text-slate-900">${tr('shadingClay')}</button>
               <button type="button" data-shading-mode="normals" data-i18n="shadingNormals" aria-pressed="false" class="px-2 py-1 rounded-md font-medium cursor-pointer aria-[pressed=true]:bg-slate-900 aria-[pressed=true]:text-white dark:aria-[pressed=true]:bg-slate-100 dark:aria-[pressed=true]:text-slate-900">${tr('shadingNormals')}</button>
+              <button type="button" data-shading-mode="vertices" data-i18n="shadingVertices" aria-pressed="false" class="px-2 py-1 rounded-md font-medium cursor-pointer aria-[pressed=true]:bg-slate-900 aria-[pressed=true]:text-white dark:aria-[pressed=true]:bg-slate-100 dark:aria-[pressed=true]:text-slate-900">${tr('shadingVertices')}</button>
             </div>
 
             <!-- Camera & Inspection Controls -->

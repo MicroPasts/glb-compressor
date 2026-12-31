@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Document, WebIO, getBounds } from '@gltf-transform/core';
 import {
   ALL_EXTENSIONS,
@@ -499,5 +501,85 @@ describe('pipeline inspection, compression, deltas & cancellation', () => {
     expect(doc.getRoot().listExtensionsUsed().map((e) => e.extensionName)).not.toContain(
       'KHR_materials_pbrSpecularGlossiness'
     );
+  });
+
+  it('loads Draco encoder from dracoEncoderPath and surfaces clear error on HTML fallback', async () => {
+    const origFetch = globalThis.fetch;
+    const origFactory = globalThis.DracoEncoderModule;
+    delete globalThis.DracoEncoderModule;
+
+    try {
+      // 1. HTML 404 fallback served as HTTP 200 should report a diagnostic reason and fall back to Meshopt
+      globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.endsWith('.wasm')) {
+          return new Response('<!doctype html><html>404</html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          });
+        }
+        return new Response('<!doctype html><html>404</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      };
+
+      const glb = await createTestGlb({ grid: 10, includeExtras: false });
+      const fallbackRes = await compressGlb(
+        glb,
+        { preset: 'web-fast' },
+        { dracoEncoderPath: 'https://example.test/missing-draco/' }
+      );
+      expect(fallbackRes.afterStats.hasMeshopt).toBe(true);
+      expect(fallbackRes.afterStats.hasDraco).toBe(false);
+      expect(fallbackRes.warnings.some((w) => /Received HTML instead of JavaScript/i.test(w))).toBe(true);
+
+      // 2. Valid draco_encoder.js + draco_encoder.wasm served via dracoEncoderPath encodes with Draco
+      //    Set process.type='renderer' temporarily so Emscripten takes the browser/worker branch instead of require('node:fs')
+      const encoderJs = readFileSync(resolve('src/draco/draco_encoder.js'), 'utf8');
+      const encoderWasm = readFileSync(resolve('src/draco/draco_encoder.wasm'));
+      const origProcessType = process.type;
+
+      delete globalThis.DracoEncoderModule;
+      globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.endsWith('draco_encoder.wasm')) {
+          return new Response(encoderWasm, {
+            status: 200,
+            headers: { 'content-type': 'application/wasm' },
+          });
+        }
+        if (u.endsWith('draco_encoder.js')) {
+          return new Response(encoderJs, {
+            status: 200,
+            headers: { 'content-type': 'text/javascript' },
+          });
+        }
+        return new Response('Not Found', { status: 404 });
+      };
+
+      try {
+        Object.defineProperty(process, 'type', {
+          value: 'renderer',
+          configurable: true,
+          writable: true,
+        });
+        const dracoRes = await compressGlb(
+          glb,
+          { preset: 'web-fast' },
+          { dracoEncoderPath: 'https://example.test/draco/' }
+        );
+        expect(dracoRes.afterStats.hasDraco).toBe(true);
+        expect(dracoRes.options.effectiveCodec).toBe('draco');
+        expect(dracoRes.warnings.some((w) => w.includes('Draco encoder'))).toBe(false);
+      } finally {
+        if (origProcessType === undefined) delete process.type;
+        else process.type = origProcessType;
+      }
+    } finally {
+      globalThis.fetch = origFetch;
+      if (origFactory === undefined) delete globalThis.DracoEncoderModule;
+      else globalThis.DracoEncoderModule = origFactory;
+    }
   });
 });
