@@ -11,12 +11,16 @@ import { WebIO, getBounds } from '@gltf-transform/core';
 import {
   ALL_EXTENSIONS,
   EXTTextureWebP,
+  KHRMaterialsIOR,
+  KHRMaterialsPBRSpecularGlossiness,
+  KHRMaterialsSpecular,
   KHRTextureBasisu,
 } from '@gltf-transform/extensions';
 import {
   dedup,
   draco,
   meshopt,
+  metalRough,
   prune,
   quantize,
   simplify,
@@ -56,6 +60,8 @@ export const COMPRESSION_PRESETS = Object.freeze({
     textureFormat: 'keep',
     textureQuality: 0.92,
     preserveExtras: true,
+    generateNormals: true,
+    convertSpecGloss: true,
     centerToOrigin: false,
     placeOnFloor: false,
     normalizeScale: false,
@@ -79,6 +85,8 @@ export const COMPRESSION_PRESETS = Object.freeze({
     textureFormat: 'jpeg',
     textureQuality: 0.85,
     preserveExtras: true,
+    generateNormals: true,
+    convertSpecGloss: true,
     centerToOrigin: false,
     placeOnFloor: false,
     normalizeScale: false,
@@ -102,6 +110,8 @@ export const COMPRESSION_PRESETS = Object.freeze({
     textureFormat: 'webp',
     textureQuality: 0.78,
     preserveExtras: false,
+    generateNormals: true,
+    convertSpecGloss: true,
     centerToOrigin: false,
     placeOnFloor: false,
     normalizeScale: false,
@@ -236,6 +246,12 @@ export function normalizeCompressionOptions(rawOptions = {}) {
     textureQuality: clampNumber(input.textureQuality, 0.1, 1, base.textureQuality),
     preserveExtras:
       input.preserveExtras !== undefined ? Boolean(input.preserveExtras) : base.preserveExtras,
+    generateNormals:
+      input.generateNormals !== undefined ? Boolean(input.generateNormals) : base.generateNormals,
+    convertSpecGloss:
+      input.convertSpecGloss !== undefined
+        ? Boolean(input.convertSpecGloss)
+        : base.convertSpecGloss,
     centerToOrigin:
       input.centerToOrigin !== undefined ? Boolean(input.centerToOrigin) : base.centerToOrigin,
     placeOnFloor:
@@ -564,6 +580,18 @@ function mapTextureSlots(document) {
     addSlot(mat.getMetallicRoughnessTexture(), 'metallicRoughness');
     addSlot(mat.getOcclusionTexture(), 'occlusion');
     addSlot(mat.getEmissiveTexture(), 'emissive');
+
+    const specGloss = mat.getExtension('KHR_materials_pbrSpecularGlossiness');
+    if (specGloss) {
+      addSlot(specGloss.getDiffuseTexture?.(), 'diffuse');
+      addSlot(specGloss.getSpecularGlossinessTexture?.(), 'specularGlossiness');
+    }
+
+    const specular = mat.getExtension('KHR_materials_specular');
+    if (specular) {
+      addSlot(specular.getSpecularTexture?.(), 'specular');
+      addSlot(specular.getSpecularColorTexture?.(), 'specularColor');
+    }
   }
 
   return slotMap;
@@ -628,6 +656,20 @@ export function inspectDocument(document, byteSize = 0) {
   let drawCalls = 0;
   let triangleCount = 0;
   let vertexCount = 0;
+  let missingNormalsCount = 0;
+
+  for (const mesh of meshes) {
+    for (const prim of mesh.listPrimitives()) {
+      const mode = prim.getMode();
+      if (
+        (mode === 4 || mode === 5 || mode === 6) &&
+        prim.getAttribute('POSITION') &&
+        !prim.getAttribute('NORMAL')
+      ) {
+        missingNormalsCount += 1;
+      }
+    }
+  }
 
   const meshNodes = nodes.filter((n) => n.getMesh() !== null);
   if (meshNodes.length > 0) {
@@ -707,6 +749,9 @@ export function inspectDocument(document, byteSize = 0) {
     hasDraco: extensionsUsed.includes('KHR_draco_mesh_compression'),
     hasMeshopt: extensionsUsed.includes('EXT_meshopt_compression'),
     hasKtx2: extensionsUsed.includes('KHR_texture_basisu'),
+    hasSpecGloss: extensionsUsed.includes('KHR_materials_pbrSpecularGlossiness'),
+    missingNormalsCount,
+    hasMissingNormals: missingNormalsCount > 0,
     hasExtras,
   };
 }
@@ -821,6 +866,233 @@ export function applyPhotogrammetryCleanup(document, options) {
   return transformed;
 }
 
+/**
+ * Computes smooth, area-weighted vertex normals for triangle primitives that
+ * lack a `NORMAL` attribute (`NO_NORMALS`), preserving existing vertex indexing
+ * and leaving primitives that already have `NORMAL` attributes untouched.
+ *
+ * @param {import('@gltf-transform/core').Document} document
+ * @returns {{ primitivesRepaired: number, verticesComputed: number }}
+ */
+export function computeMissingNormals(document) {
+  let primitivesRepaired = 0;
+  let verticesComputed = 0;
+  const a = [0, 0, 0];
+  const b = [0, 0, 0];
+  const c = [0, 0, 0];
+
+  const accumulateTriangle = (posAcc, accum, vertexCount, ia, ib, ic) => {
+    if (
+      ia < 0 || ia >= vertexCount ||
+      ib < 0 || ib >= vertexCount ||
+      ic < 0 || ic >= vertexCount
+    ) {
+      return;
+    }
+    posAcc.getElement(ia, a);
+    posAcc.getElement(ib, b);
+    posAcc.getElement(ic, c);
+
+    const abx = b[0] - a[0];
+    const aby = b[1] - a[1];
+    const abz = b[2] - a[2];
+    const acx = c[0] - a[0];
+    const acy = c[1] - a[1];
+    const acz = c[2] - a[2];
+
+    // Unnormalized cross product weights each face normal by 2 * triangle area
+    const nx = aby * acz - abz * acy;
+    const ny = abz * acx - abx * acz;
+    const nz = abx * acy - aby * acx;
+
+    const oa = ia * 3;
+    accum[oa] += nx;
+    accum[oa + 1] += ny;
+    accum[oa + 2] += nz;
+
+    const ob = ib * 3;
+    accum[ob] += nx;
+    accum[ob + 1] += ny;
+    accum[ob + 2] += nz;
+
+    const oc = ic * 3;
+    accum[oc] += nx;
+    accum[oc + 1] += ny;
+    accum[oc + 2] += nz;
+  };
+
+  for (const mesh of document.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const mode = prim.getMode();
+      if (mode !== 4 && mode !== 5 && mode !== 6) continue;
+      if (prim.getAttribute('NORMAL')) continue;
+
+      const posAcc = prim.getAttribute('POSITION');
+      if (!posAcc) continue;
+      const vertexCount = posAcc.getCount();
+      if (vertexCount <= 0) continue;
+
+      const indicesAcc = prim.getIndices();
+      const indexCount = indicesAcc ? indicesAcc.getCount() : vertexCount;
+      const getIdx = indicesAcc ? (i) => indicesAcc.getScalar(i) : (i) => i;
+      const accum = new Float32Array(vertexCount * 3);
+
+      if (mode === 4) {
+        // TRIANGLES
+        for (let i = 0; i + 2 < indexCount; i += 3) {
+          accumulateTriangle(posAcc, accum, vertexCount, getIdx(i), getIdx(i + 1), getIdx(i + 2));
+        }
+      } else if (mode === 5) {
+        // TRIANGLE_STRIP
+        for (let i = 0; i + 2 < indexCount; i++) {
+          const i0 = getIdx(i);
+          const i1 = getIdx(i + 1);
+          const i2 = getIdx(i + 2);
+          if (i % 2 === 0) {
+            accumulateTriangle(posAcc, accum, vertexCount, i0, i1, i2);
+          } else {
+            accumulateTriangle(posAcc, accum, vertexCount, i1, i0, i2);
+          }
+        }
+      } else if (mode === 6) {
+        // TRIANGLE_FAN
+        const first = getIdx(0);
+        for (let i = 1; i + 1 < indexCount; i++) {
+          accumulateTriangle(posAcc, accum, vertexCount, first, getIdx(i), getIdx(i + 1));
+        }
+      }
+
+      for (let v = 0; v < vertexCount; v++) {
+        const o = v * 3;
+        const nx = accum[o];
+        const ny = accum[o + 1];
+        const nz = accum[o + 2];
+        const len = Math.hypot(nx, ny, nz);
+        if (len > 1e-12) {
+          accum[o] = nx / len;
+          accum[o + 1] = ny / len;
+          accum[o + 2] = nz / len;
+        } else {
+          // Valid unit fallback for degenerate/isolated vertices
+          accum[o] = 0;
+          accum[o + 1] = 1;
+          accum[o + 2] = 0;
+        }
+      }
+
+      const targetBuffer =
+        posAcc.getBuffer() ||
+        document.getRoot().listBuffers()[0] ||
+        document.createBuffer();
+      const normalAcc = document
+        .createAccessor()
+        .setType('VEC3')
+        .setArray(accum)
+        .setBuffer(targetBuffer);
+      prim.setAttribute('NORMAL', normalAcc);
+
+      primitivesRepaired += 1;
+      verticesComputed += vertexCount;
+    }
+  }
+
+  return { primitivesRepaired, verticesComputed };
+}
+
+/**
+ * Converts deprecated `KHR_materials_pbrSpecularGlossiness` materials to
+ * standard metallic-roughness PBR (plus optional `KHR_materials_specular` /
+ * `KHR_materials_ior`) so diffuse textures render in modern viewers such as
+ * Three.js, `<model-viewer>`, Quick Look, and Blender.
+ *
+ * Uses `@gltf-transform/functions`'s `metalRough()` transform with a graceful
+ * property-level fallback if pixel-level `specularGlossinessTexture` rewriting
+ * is unavailable in the runtime environment.
+ *
+ * @param {import('@gltf-transform/core').Document} document
+ * @param {string[]} [warnings]
+ * @returns {Promise<{ materialsConverted: number }>}
+ */
+export async function convertSpecGlossToMetalRough(document, warnings = []) {
+  const root = document.getRoot();
+  const hasExt = root
+    .listExtensionsUsed()
+    .some((ext) => ext.extensionName === 'KHR_materials_pbrSpecularGlossiness');
+  if (!hasExt) {
+    return { materialsConverted: 0 };
+  }
+
+  const materials = root.listMaterials();
+  const materialsConverted = materials.filter((mat) =>
+    Boolean(mat.getExtension('KHR_materials_pbrSpecularGlossiness'))
+  ).length;
+
+  try {
+    await document.transform(metalRough());
+    return { materialsConverted };
+  } catch (err) {
+    // Fallback: migrate diffuse textures/factors and scalar specular/glossiness
+    // without requiring OffscreenCanvas/sharp pixel rewriting.
+    const iorExtension = document.createExtension(KHRMaterialsIOR);
+    const specExtension = document.createExtension(KHRMaterialsSpecular);
+    const specGlossExtension = document.createExtension(KHRMaterialsPBRSpecularGlossiness);
+    const orphanedTextures = new Set();
+    let skippedSgTexture = false;
+
+    for (const material of materials) {
+      const specGloss = material.getExtension('KHR_materials_pbrSpecularGlossiness');
+      if (!specGloss) continue;
+
+      const sgTex = specGloss.getSpecularGlossinessTexture();
+      if (sgTex) {
+        skippedSgTexture = true;
+        orphanedTextures.add(sgTex);
+      }
+      orphanedTextures.add(material.getBaseColorTexture());
+      orphanedTextures.add(material.getMetallicRoughnessTexture());
+
+      const specular = specExtension
+        .createSpecular()
+        .setSpecularFactor(1)
+        .setSpecularColorFactor(specGloss.getSpecularFactor());
+
+      material
+        .setBaseColorFactor(specGloss.getDiffuseFactor())
+        .setMetallicFactor(0)
+        .setRoughnessFactor(1 - specGloss.getGlossinessFactor())
+        .setExtension('KHR_materials_ior', iorExtension.createIOR().setIOR(1000))
+        .setExtension('KHR_materials_specular', specular);
+
+      const diffuseTexture = specGloss.getDiffuseTexture();
+      if (diffuseTexture) {
+        material.setBaseColorTexture(diffuseTexture);
+        const diffuseInfo = specGloss.getDiffuseTextureInfo();
+        const baseInfo = material.getBaseColorTextureInfo();
+        if (diffuseInfo && baseInfo) {
+          baseInfo.copy(diffuseInfo);
+        }
+      }
+
+      material.setExtension('KHR_materials_pbrSpecularGlossiness', null);
+    }
+
+    specGlossExtension.dispose();
+    for (const tex of orphanedTextures) {
+      if (tex && tex.listParents().length === 1) {
+        tex.dispose();
+      }
+    }
+
+    if (skippedSgTexture && Array.isArray(warnings)) {
+      warnings.push(
+        `Converted KHR_materials_pbrSpecularGlossiness diffuse textures to metallic-roughness PBR, but could not split specularGlossinessTexture in this environment (${err instanceof Error ? err.message : String(err)}).`
+      );
+    }
+
+    return { materialsConverted };
+  }
+}
+
 function stripDocumentExtras(document) {
   const root = document.getRoot();
   root.setExtras({});
@@ -867,7 +1139,15 @@ async function processTexturesInBrowser(document, options, ctx) {
         const size = tex.getSize() || [0, 0];
         const slots = Array.from(slotMap.get(tex) || ['other']);
         const isDataMap =
-          slots.every((s) => s === 'normal' || s === 'metallicRoughness' || s === 'occlusion');
+          slots.every(
+            (s) =>
+              s === 'normal' ||
+              s === 'metallicRoughness' ||
+              s === 'occlusion' ||
+              s === 'specular' ||
+              s === 'specularColor' ||
+              s === 'specularGlossiness'
+          );
         const cap =
           isDataMap && options.normalTextureMaxSize > 0
             ? options.normalTextureMaxSize
@@ -906,10 +1186,16 @@ async function processTexturesInBrowser(document, options, ctx) {
 
   const alphaTextures = new Set();
   for (const mat of document.getRoot().listMaterials()) {
+    const specGloss = mat.getExtension('KHR_materials_pbrSpecularGlossiness');
     if (mat.getAlphaMode() !== 'OPAQUE') {
       const baseTex = mat.getBaseColorTexture();
       if (baseTex) alphaTextures.add(baseTex);
+      const diffTex = specGloss?.getDiffuseTexture?.();
+      if (diffTex) alphaTextures.add(diffTex);
     }
+    // Preserve alpha channel on specularGlossinessTexture (alpha encodes glossiness)
+    const sgTex = specGloss?.getSpecularGlossinessTexture?.();
+    if (sgTex) alphaTextures.add(sgTex);
   }
 
   const requestedFormat =
@@ -923,7 +1209,15 @@ async function processTexturesInBrowser(document, options, ctx) {
 
     const slots = Array.from(slotMap.get(tex) || ['other']);
     const isDataMap =
-      slots.every((s) => s === 'normal' || s === 'metallicRoughness' || s === 'occlusion');
+      slots.every(
+        (s) =>
+          s === 'normal' ||
+          s === 'metallicRoughness' ||
+          s === 'occlusion' ||
+          s === 'specular' ||
+          s === 'specularColor' ||
+          s === 'specularGlossiness'
+      );
     const maxDim =
       isDataMap && options.normalTextureMaxSize > 0
         ? options.normalTextureMaxSize
@@ -1093,6 +1387,13 @@ async function runSinglePass(bytes, format, io, hasDracoEncoder, options, runtim
     checkAbort(runtime.signal);
   }
 
+  // Stage 1b: Convert legacy KHR_materials_pbrSpecularGlossiness to metallic-roughness PBR
+  if (options.convertSpecGloss && beforeStats.hasSpecGloss) {
+    report('materials', 28, 'Converting specular-glossiness materials to metallic-roughness PBR...');
+    await convertSpecGlossToMetalRough(document, warnings);
+    checkAbort(runtime.signal);
+  }
+
   // Stage 2: Deduplicate & prune unused resources
   report('cleanup', 32, 'Deduplicating accessors and pruning unused data...');
   await document.transform(dedup(), prune());
@@ -1123,6 +1424,28 @@ async function runSinglePass(bytes, format, io, hasDracoEncoder, options, runtim
       })
     );
     checkAbort(runtime.signal);
+  }
+
+  // Stage 4b: Compute smooth vertex normals for triangle primitives missing NORMAL
+  if (options.generateNormals) {
+    const needsNormals = document
+      .getRoot()
+      .listMeshes()
+      .some((m) =>
+        m.listPrimitives().some((p) => {
+          const mode = p.getMode();
+          return (
+            (mode === 4 || mode === 5 || mode === 6) &&
+            p.getAttribute('POSITION') &&
+            !p.getAttribute('NORMAL')
+          );
+        })
+      );
+    if (needsNormals) {
+      report('normals', 62, 'Computing missing vertex normals...');
+      computeMissingNormals(document);
+      checkAbort(runtime.signal);
+    }
   }
 
   // Stage 5: Textures
@@ -1406,6 +1729,8 @@ export function buildParadataSnippet(params) {
             textureMaxSize: params.options.textureMaxSize,
             textureFormat: params.options.textureFormat,
             preserveExtras: params.options.preserveExtras,
+            generateNormals: params.options.generateNormals,
+            convertSpecGloss: params.options.convertSpecGloss,
             sizeReductionPct: Number(params.delta.sizeReductionPct.toFixed(2)),
             trianglesBefore: params.beforeStats.triangleCount,
             trianglesAfter: params.afterStats.triangleCount,

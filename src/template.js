@@ -282,10 +282,18 @@ export function renderShell(opts = {}) {
                 </div>
               </div>
 
-              <!-- Photogrammetry Spatial Cleanup -->
+              <!-- Photogrammetry Spatial Cleanup & Viewer Compatibility -->
               <div class="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
                 <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400" data-i18n="scanCleanupHeading">${tr('scanCleanupHeading')}</span>
                 <div class="grid grid-cols-1 gap-1.5">
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" data-opt="generateNormals" checked class="rounded border-slate-300 dark:border-slate-600" />
+                    <span class="text-[11px] text-slate-700 dark:text-slate-200" data-i18n="generateNormals">${tr('generateNormals')}</span>
+                  </label>
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" data-opt="convertSpecGloss" checked class="rounded border-slate-300 dark:border-slate-600" />
+                    <span class="text-[11px] text-slate-700 dark:text-slate-200" data-i18n="convertSpecGloss">${tr('convertSpecGloss')}</span>
+                  </label>
                   <label class="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" data-opt="centerToOrigin" class="rounded border-slate-300 dark:border-slate-600" />
                     <span class="text-[11px] text-slate-700 dark:text-slate-200" data-i18n="centerOrigin">${tr('centerOrigin')}</span>
@@ -656,6 +664,24 @@ export function renderMetricsSection(before, after, delta, durationMs = null, lo
       `${before.animationCount} / ${before.skinCount}`,
       after ? `${after.animationCount} / ${after.skinCount}` : '—',
       '—',
+    ],
+    [
+      t(locale, 'rowNormals'),
+      escapeHtml(
+        before.hasMissingNormals
+          ? t(locale, 'normalsMissing', { n: before.missingNormalsCount })
+          : t(locale, 'normalsOk')
+      ),
+      after
+        ? escapeHtml(
+            after.hasMissingNormals
+              ? t(locale, 'normalsMissing', { n: after.missingNormalsCount })
+              : t(locale, 'normalsOk')
+          )
+        : '—',
+      before.hasMissingNormals && after && !after.hasMissingNormals
+        ? escapeHtml(t(locale, 'normalsComputed'))
+        : '—',
     ],
     [t(locale, 'rowExtensions'), escapeHtml(extBefore), escapeHtml(extAfter), durationMs !== null ? `${durationMs} ms` : '—'],
   ];
